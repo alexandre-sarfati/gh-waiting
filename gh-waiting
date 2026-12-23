@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# gh waiting: the people on GitHub who spoke last and wait for your answer.
+# Reads only, with the account `gh` is signed in to. Keeps nothing, sends nothing anywhere else.
+set -euo pipefail
+
+VERSION=0.1.0
+usage() {
+  cat <<'EOF'
+People who spoke last and wait for your answer, longest wait first.
+
+  gh waiting                     your repos, then the threads where somebody answered you elsewhere
+  gh waiting -R owner/repo       one repo, yours or not (a project you help)
+  gh waiting -o org              every repo of an organisation
+  gh waiting --new               only people with nothing merged in the project yet
+  gh waiting --days 7            only those who wait 7 days or more
+  gh waiting --limit 50          how many threads to print (default 20)
+  gh waiting --hide-names        no login, repo or title: safe to screenshot
+  gh waiting --json              one JSON object a line
+
+A thread waits when its last word is from somebody outside the project: not an owner, a member, a collaborator or a bot.
+A review counts as a word. A closed or locked thread, or a draft, does not wait.
+EOF
+}
+
+repo="" org="" days=0 limit=20 new=false hide=false json=false
+need() { [ $# -ge 2 ] && [ -n "$2" ] || { echo "gh waiting: $1 needs a value" >&2; exit 2; }; }
+number() { case "$2" in '' | *[!0-9]*) echo "gh waiting: $1 needs a number, not \"$2\"" >&2; exit 2 ;; esac; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -R | --repo) need "$@"; repo=$2; shift ;;
+    -o | --org) need "$@"; org=$2; shift ;;
+    --days) need "$@"; number "$1" "$2"; days=$2; shift ;;
+    --limit) need "$@"; number "$1" "$2"; limit=$2; shift ;;
+    --new) new=true ;;
+    --hide-names) hide=true ;;
+    --json) json=true ;;
+    -h | --help) usage; exit 0 ;;
+    --version) echo "$VERSION"; exit 0 ;;
+    *) echo "gh waiting: unknown option $1 (see gh waiting --help)" >&2; exit 2 ;;
+  esac
+  shift
+done
+[ -z "$repo" ] || [ -z "$org" ] || { echo "gh waiting: -R and -o do not go together" >&2; exit 2; }
+if [ -n "$repo" ] && ! [[ $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then echo "gh waiting: a repo is written owner/name" >&2; exit 2; fi
+
+me=$(gh api user --jq .login) || { echo "gh waiting: sign in first with: gh auth login" >&2; exit 1; }
+
+# shellcheck disable=SC2016
+QUERY='query($q: String!, $endCursor: String) {
+  search(query: $q, type: ISSUE, first: 50, after: $endCursor) {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      __typename
+      ... on Issue { number title url createdAt locked authorAssociation author { login __typename } repository { nameWithOwner }
+        comments(last: 20) { nodes { createdAt isMinimized authorAssociation author { login __typename } } } }
+      ... on PullRequest { number title url createdAt locked isDraft authorAssociation author { login __typename } repository { nameWithOwner }
+        comments(last: 20) { nodes { createdAt isMinimized authorAssociation author { login __typename } } }
+        reviews(last: 10) { nodes { createdAt: submittedAt authorAssociation author { login __typename } } } }
+    }
+  }
+}'
+
+# One JSON line for each thread whose last human word is not from "our side".
+# side = team: owners, members and collaborators are us. side = me: only this account is, and I must have spoken before.
+# shellcheck disable=SC2016
+FILTER='
+def bot: .author.__typename == "Bot" or ((.author.login // "") | test("\\[bot\\]$|[-_]bot$|^(github-actions|claassistant|codecov-commenter|coderabbitai)$"; "i"));
+def clean: gsub("[[:cntrl:]]"; " ");
+def team: .author.login == $me or (.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR"));
+def ours: if $side == "me" then .author.login == $me else team end;
+.data.search.nodes[] | select(.url and (.locked | not) and (.isDraft != true)) | . as $t
+| ([{author, authorAssociation, createdAt}] + (.comments.nodes | map(select(.isMinimized | not))) + (.reviews.nodes // []))
+| map(select(.createdAt and .author and (bot | not))) | sort_by(.createdAt)
+| select(length > 0) | . as $words | $words[-1] as $last
+| select($last | ours | not)
+| select($side != "me" or any($words[]; .author.login == $me))
+| ([$words[] | select(ours)] | last | .createdAt // "") as $spoke
+| ([$words[] | select(.author.login == $last.author.login and .createdAt > $spoke)] | first | .createdAt) as $since
+| { side: $side, who: $last.author.login, since: $since, days: ((now - ($since | fromdateiso8601)) / 86400 | floor),
+    new: ($last.authorAssociation | IN("FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER", "NONE")),
+    answered: ($spoke != ""), kind: (if $t.__typename == "Issue" then "issue" else "pull request" end),
+    repo: $t.repository.nameWithOwner, number: $t.number, title: ($t.title | clean), url: $t.url }
+| select(.days >= $days and (($new | not) or .new))
+| if $hide then .who = "somebody" | .repo = "a repo" | .title = "" | .url = "" | .number = 0 else . end
+| if $json then "\(.days)\t\(tojson)"
+  else [.days, .side, .who, .kind, .repo, .number, (if .new then "new here" else "" end), (if .answered then "" else "no answer yet" end), .url, .title] | map(tostring) | join("\u001f") | sub("\u001f"; "\t") end'
+
+read_threads() { # side, search words
+  local given="\"$me\" as \$me | \"$1\" as \$side | $days as \$days | $new as \$new | $hide as \$hide | $json as \$json |"
+  gh api graphql --paginate -f query="$QUERY" -f q="$2 is:open archived:false sort:updated-desc" --jq "$given $FILTER" | sort -t "$(printf '\t')" -k1,1nr
+}
+
+bold="" dim="" warm="" off=""
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then bold=$'\033[1m' dim=$'\033[2m' warm=$'\033[33m' off=$'\033[0m'; fi
+
+show() { # heading, what to say when nobody waits, sorted lines
+  local lines=$3 count=0 rest days _ who kind where number new unanswered url title
+  if $json; then [ -z "$lines" ] || printf '%s\n' "$lines" | head -n "$limit" | cut -f2-; return; fi
+  if [ -z "$lines" ]; then printf '%s\n' "$2"; return; fi
+  count=$(printf '%s\n' "$lines" | wc -l | tr -d ' ')
+  printf '%s%s: %s%s\n\n' "$bold" "$1" "$count" "$off"
+  while IFS=$'\t' read -r days rest; do
+    IFS=$'\037' read -r _ who kind where number new unanswered url title <<<"$rest"
+    printf '%5s d  %s%s%s, %s' "$days" "$bold" "$who" "$off" "$kind"
+    $hide || printf ' %s#%s' "$where" "$number"
+    [ -z "$new" ] || printf ', %s' "$new"
+    [ -z "$unanswered" ] || printf ', %s%s%s' "$warm" "$unanswered" "$off"
+    printf '\n'
+    $hide || printf '         %s\n         %s%s%s\n' "$title" "$dim" "$url" "$off"
+  done < <(printf '%s\n' "$lines" | head -n "$limit")
+  [ "$count" -le "$limit" ] || printf '\n%s more: gh waiting --limit %s\n' "$((count - limit))" "$count"
+}
+
+if [ -n "$repo" ] || [ -n "$org" ]; then
+  name=${repo:-$org}
+  $hide && name="this project"
+  lines=$(read_threads team "${repo:+repo:$repo}${org:+org:$org}")
+  show "Waiting for an answer from $name" "Nobody waits for an answer from $name." "$lines"
+else
+  lines=$(read_threads team "user:$me")
+  show "Waiting for you in your repos" "Nobody waits for you in your repos." "$lines"
+  $json || echo
+  lines=$(read_threads me "involves:$me -user:$me")
+  show "Answered you elsewhere" "Nobody waits for you elsewhere." "$lines"
+fi

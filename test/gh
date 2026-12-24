@@ -8,7 +8,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 case "$q $query" in
-  *is:issue\ created:*) jq -r "$jqf" "$COMPARE"; exit ;;
+  *is:issue\ created:*) jq -r "$jqf" "$OLD_FIXTURE"; exit ;;
 esac
 case "$query" in
   *mergedBy*) jq -r "$jqf" "$here/mergers.json" ;;

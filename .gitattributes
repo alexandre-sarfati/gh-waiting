@@ -1,0 +1,3 @@
+# Git for Windows turns line ends into CRLF by default, and bash then stops at line 4.
+* text=auto eol=lf
+*.png binary

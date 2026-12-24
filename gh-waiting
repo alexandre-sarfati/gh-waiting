@@ -95,9 +95,14 @@ if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then bold=$'\033[1m' dim=$'\033[2m' warm=
 
 show() { # heading, what to say when nobody waits, sorted lines
   local lines=$3 count=0 rest days _ who kind where number new unanswered url title
-  if $json; then [ -z "$lines" ] || printf '%s\n' "$lines" | head -n "$limit" | cut -f2-; return; fi
+  [ -z "$lines" ] || count=$(printf '%s\n' "$lines" | wc -l | tr -d ' ')
+  # awk, not head: head stops reading early, and with pipefail a long list would then end the script.
+  if $json; then
+    [ "$count" -eq 0 ] || printf '%s\n' "$lines" | awk -v n="$limit" 'NR <= n' | cut -f2-
+    [ "$count" -le "$limit" ] || echo "gh waiting: $((count - limit)) more not printed: --limit $count" >&2
+    return
+  fi
   if [ -z "$lines" ]; then printf '%s\n' "$2"; return; fi
-  count=$(printf '%s\n' "$lines" | wc -l | tr -d ' ')
   printf '%s%s: %s%s\n\n' "$bold" "$1" "$count" "$off"
   while IFS=$'\t' read -r days rest; do
     IFS=$'\037' read -r _ who kind where number new unanswered url title <<<"$rest"
@@ -107,7 +112,7 @@ show() { # heading, what to say when nobody waits, sorted lines
     [ -z "$unanswered" ] || printf ', %s%s%s' "$warm" "$unanswered" "$off"
     printf '\n'
     $hide || printf '         %s\n         %s%s%s\n' "$title" "$dim" "$url" "$off"
-  done < <(printf '%s\n' "$lines" | head -n "$limit")
+  done < <(printf '%s\n' "$lines" | awk -v n="$limit" 'NR <= n')
   [ "$count" -le "$limit" ] || printf '\n%s more: gh waiting --limit %s\n' "$((count - limit))" "$count"
 }
 

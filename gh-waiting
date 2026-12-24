@@ -3,7 +3,7 @@
 # Reads only, with the account `gh` is signed in to. Keeps nothing, sends nothing anywhere else.
 set -euo pipefail
 
-VERSION=0.1.0
+VERSION=0.2.0
 usage() {
   cat <<'EOF'
 People who spoke last and wait for your answer, longest wait first.
@@ -19,6 +19,7 @@ People who spoke last and wait for your answer, longest wait first.
 
 A thread waits when its last word is from somebody outside the project: not an owner, a member, a collaborator or a bot.
 A review counts as a word. A closed or locked thread, or a draft, does not wait.
+With -R and -o, whoever merged one of the first or latest pull requests is on the project's side too.
 EOF
 }
 
@@ -60,13 +61,33 @@ QUERY='query($q: String!, $endCursor: String) {
   }
 }'
 
+# GitHub shows an outsider a member who hides the membership as a mere contributor.
+# Who merged pull requests has, or had, write access, whatever the label says. The first ones too: a former
+# maintainer's old answers were the project's answers.
+mergers='[]'
+if [ -n "$repo" ]; then
+  # shellcheck disable=SC2016
+  mergers=$(gh api graphql -f owner="${repo%/*}" -f name="${repo#*/}" -f query='query($owner: String!, $name: String!) {
+    repository(owner: $owner, name: $name) {
+      early: pullRequests(states: MERGED, first: 100) { nodes { mergedBy { login } } }
+      late: pullRequests(states: MERGED, last: 100) { nodes { mergedBy { login } } } } }' \
+    --jq '[.data.repository[].nodes[].mergedBy | select(.) | .login] | unique | tojson') || { echo "gh waiting: cannot read $repo" >&2; exit 1; }
+elif [ -n "$org" ]; then
+  # shellcheck disable=SC2016
+  mergers=$(gh api graphql -f owner="$org" -f query='query($owner: String!) {
+    repositoryOwner(login: $owner) { repositories(first: 50, orderBy: {field: PUSHED_AT, direction: DESC}) { nodes {
+      early: pullRequests(states: MERGED, first: 20) { nodes { mergedBy { login } } }
+      late: pullRequests(states: MERGED, last: 20) { nodes { mergedBy { login } } } } } } }' \
+    --jq '[.data.repositoryOwner.repositories.nodes[][].nodes[].mergedBy | select(.) | .login] | unique | tojson') || { echo "gh waiting: cannot read $org" >&2; exit 1; }
+fi
+
 # One JSON line for each thread whose last human word is not from "our side".
-# side = team: owners, members and collaborators are us. side = me: only this account is, and I must have spoken before.
+# side = team: owners, members, collaborators and mergers are us. side = me: only this account is, and I must have spoken before.
 # shellcheck disable=SC2016
 FILTER='
 def bot: .author.__typename == "Bot" or ((.author.login // "") | test("\\[bot\\]$|[-_]bot$|^(github-actions|claassistant|codecov-commenter|coderabbitai)$"; "i"));
 def clean: gsub("[[:cntrl:]]"; " ");
-def team: .author.login == $me or (.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR"));
+def team: .author.login == $me or (.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR")) or (.author.login | IN($mergers[]));
 def ours: if $side == "me" then .author.login == $me else team end;
 .data.search.nodes[] | select(.url and (.locked | not) and (.isDraft != true)) | . as $t
 | ([{author, authorAssociation, createdAt}] + (.comments.nodes | map(select(.isMinimized | not))) + (.reviews.nodes // []))
@@ -75,9 +96,11 @@ def ours: if $side == "me" then .author.login == $me else team end;
 | select($last | ours | not)
 | select($side != "me" or any($words[]; .author.login == $me))
 | ([$words[] | select(ours)] | last | .createdAt // "") as $spoke
-| ([$words[] | select(.author.login == $last.author.login and .createdAt > $spoke)] | first | .createdAt) as $since
-| { side: $side, who: $last.author.login, since: $since, days: ((now - ($since | fromdateiso8601)) / 86400 | floor),
-    new: ($last.authorAssociation | IN("FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER", "NONE")),
+# On a pull request, whoever comments after its author is mostly helping: the one who waits is the author.
+| (if $t.__typename == "PullRequest" and any($words[]; .author.login == $t.author.login and .createdAt > $spoke) then $t else $last end) as $waits
+| ([$words[] | select(.author.login == $waits.author.login and .createdAt > $spoke)] | first | .createdAt) as $since
+| { side: $side, who: $waits.author.login, since: $since, days: ((now - ($since | fromdateiso8601)) / 86400 | floor),
+    new: ($waits.authorAssociation | IN("FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER", "NONE")),
     answered: ($spoke != ""), kind: (if $t.__typename == "Issue" then "issue" else "pull request" end),
     repo: $t.repository.nameWithOwner, number: $t.number, title: ($t.title | clean), url: $t.url }
 | select(.days >= $days and (($new | not) or .new))
@@ -86,7 +109,7 @@ def ours: if $side == "me" then .author.login == $me else team end;
   else [.days, .side, .who, .kind, .repo, .number, (if .new then "new here" else "" end), (if .answered then "" else "no answer yet" end), .url, .title] | map(tostring) | join("\u001f") | sub("\u001f"; "\t") end'
 
 read_threads() { # side, search words
-  local given="\"$me\" as \$me | \"$1\" as \$side | $days as \$days | $new as \$new | $hide as \$hide | $json as \$json |"
+  local given="\"$me\" as \$me | $mergers as \$mergers | \"$1\" as \$side | $days as \$days | $new as \$new | $hide as \$hide | $json as \$json |"
   gh api graphql --paginate -f query="$QUERY" -f q="$2 is:open archived:false sort:updated-desc" --jq "$given $FILTER" | sort -t "$(printf '\t')" -k1,1nr
 }
 

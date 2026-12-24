@@ -1,13 +1,20 @@
 # gh waiting
 
-**Who on GitHub is still waiting for your answer?**
+**Find the GitHub issues and pull requests you have not replied to.**
+
+For maintainers: who asked, got no answer or answered you back, and has been waiting since. Longest wait first.
 
 ```bash
 gh extension install alexandre-sarfati/gh-waiting
-gh waiting
+gh waiting                   # your repos
+gh waiting -R owner/repo     # one repo you help maintain
 ```
 
-It lists the people who spoke last in your issues and pull requests, longest wait first. No account, no key, no config: it uses the [GitHub CLI](https://cli.github.com) you are already signed in to.
+No account, no key, no config: it uses the [GitHub CLI](https://cli.github.com) you are already signed in to. It only reads.
+
+**Isn't there a search filter for this?** In part. `is:open comments:0` finds threads with no comment, and `is:pr is:open review:none` pull requests with no review ([GitHub's search docs](https://docs.github.com/en/search-github/searching-on-github/searching-issues-and-pull-requests)). Neither finds the person who replied to your question last week: the search has no filter for who spoke last. `gh waiting` reads that.
+
+[What it shows on twenty open-source projects](examples/twenty-projects.md), with the command to run it again.
 
 ![gh waiting, names hidden](waiting.png)
 
@@ -28,17 +35,19 @@ A `--json` line has `who`, `repo`, `url`, `kind` (`issue` or `pull request`), `d
 ## Who counts as waiting
 
 - The last word is from somebody outside the project: not an owner, a member, a collaborator or a bot. A review counts as a word.
+- With `-R` and `-o`, whoever merged one of the project's first or latest 100 pull requests is on the project's side too (`-o`: 20 and 20 in each of the 50 repos last pushed to). GitHub can label such a person a mere contributor.
+- On a pull request, if its author has spoken since your side did, the one who waits is the author, whoever commented after.
 - The wait starts at their first word after yours, not at their last one. Somebody who asks again does not go back to the end of the line.
 - Closed and locked threads, and drafts, are left out.
 
 ## What it gets wrong
 
-- A "thanks!" as last word counts as waiting. It reads who spoke, not what they said.
+- A "thanks!" as last word counts as waiting, and so does a tip left for other users. It reads who spoke, not what they said.
 - An emoji reaction from you does not count as an answer.
 - Discussions, and comments on a line of code outside a submitted review, are not read.
 - GitHub's search gives at most 1,000 threads. A repo with more shows the 1,000 most recently updated.
 - It sees the last 20 comments of a thread.
-- In an organisation you do not belong to, GitHub labels a member who hides the membership a contributor. Their answer then reads as an outsider's, so `-R` on somebody else's project lists too many people. Your own projects are not affected.
+- In an organisation you do not belong to, GitHub labels a member who hides the membership a contributor. If they have not merged pull requests (see above), or a regular answers for the project without any title, that answer reads as an outsider's and `-R` lists too many people. Your own projects are not affected by the first case.
 
 ## Keep them in your CRM
 

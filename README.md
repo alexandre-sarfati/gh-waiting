@@ -36,8 +36,11 @@ It lists the people who spoke last in your issues and pull requests, longest wai
 - Discussions, and comments on a line of code outside a submitted review, are not read.
 - GitHub's search gives at most 1,000 threads. A repo with more shows the 1,000 most recently updated.
 - It sees the last 20 comments of a thread.
+- In an organisation you do not belong to, GitHub labels a member who hides the membership a contributor. Their answer then reads as an outsider's, so `-R` on somebody else's project lists too many people. Your own projects are not affected.
 
 ## Why
+
+In 100 very popular projects, 46% of the issues strangers opened in November 2026 had no word from any person three to eight weeks later. After a silent week, 13% got an answer from the project: [how we counted](study/README.md).
 
 A dashboard shows tickets. This shows people: who took the time to write, and got nothing back.
 

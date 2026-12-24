@@ -4,6 +4,9 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 export PATH="$PWD/test:$PATH"
 failed=0
+# no old issue to compare with, except where a test asks
+echo '{"data":{"search":{"nodes":[]}}}' >/tmp/gh-waiting-none.json
+export COMPARE=/tmp/gh-waiting-none.json
 run() { "${SHELL_UNDER_TEST:-bash}" ./gh-waiting "$@" 2>&1; }
 is() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1"; printf '  wanted: %s\n  got:    %s\n' "$2" "$3"; failed=1; fi; }
 
@@ -28,6 +31,10 @@ is "a long list does not end the script" "20 1" "$(grep -c '"side":"team"' <<<"$
 echo '{"data":{"search":{"nodes":[]}}}' >/tmp/gh-waiting-empty.json
 is "nobody waits" "Nobody waits for an answer from me/app." "$(FIXTURE=/tmp/gh-waiting-empty.json run -R me/app)"
 is "nobody waits, as JSON: nothing" "" "$(FIXTURE=/tmp/gh-waiting-empty.json run -R me/app --json)"
+said="Issues opened here by outsiders 6 to 8 weeks ago: 2 of 3 got no reply from the project within 6 weeks."
+is "-R counts the old issues left without a reply: a reply after 6 weeks, a bot's or a stranger's is none, and the team's own issues are out" "$said" "$(COMPARE=test/compare.json run -R me/app | grep '^Issues opened')"
+is "no such issue, no line" "" "$(run -R me/app | grep '^Issues opened')"
+is "not among the JSON lines" "0" "$(COMPARE=test/compare.json run -R me/app --json | grep -c '^Issues')"
 for bad in "--days x" "-R" "-R nope" "--what" "-R a/b -o c"; do
   # shellcheck disable=SC2086
   run $bad >/dev/null; is "refused: $bad" 2 $?

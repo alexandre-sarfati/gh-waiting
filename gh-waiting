@@ -3,7 +3,7 @@
 # Reads only, with the account `gh` is signed in to. Keeps nothing, sends nothing anywhere else.
 set -euo pipefail
 
-VERSION=0.2.0
+VERSION=0.2.1
 usage() {
   cat <<'EOF'
 People who spoke last and wait for your answer, longest wait first.
@@ -20,6 +20,9 @@ People who spoke last and wait for your answer, longest wait first.
 A thread waits when its last word is from somebody outside the project: not an owner, a member, a collaborator or a bot.
 A review counts as a word. A closed or locked thread, or a draft, does not wait.
 With -R and -o, whoever merged one of the first or latest pull requests is on the project's side too.
+
+With -R, one more line: how many of the issues outsiders opened 6 to 8 weeks ago got no reply from the project,
+beside the same count on 450 projects.
 EOF
 }
 
@@ -81,11 +84,13 @@ elif [ -n "$org" ]; then
     --jq '[.data.repositoryOwner.repositories.nodes[][].nodes[].mergedBy | select(.) | .login] | unique | tojson') || { echo "gh waiting: cannot read $org" >&2; exit 1; }
 fi
 
+# shellcheck disable=SC2016
+BOT='def bot: .author.__typename == "Bot" or ((.author.login // "") | test("\\[bot\\]$|[-_]bot$|^(github-actions|claassistant|codecov-commenter|coderabbitai)$"; "i"));'
+
 # One JSON line for each thread whose last human word is not from "our side".
 # side = team: owners, members, collaborators and mergers are us. side = me: only this account is, and I must have spoken before.
 # shellcheck disable=SC2016
-FILTER='
-def bot: .author.__typename == "Bot" or ((.author.login // "") | test("\\[bot\\]$|[-_]bot$|^(github-actions|claassistant|codecov-commenter|coderabbitai)$"; "i"));
+FILTER=$BOT'
 def clean: gsub("[[:cntrl:]]"; " ");
 def team: .author.login == $me or (.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR")) or (.author.login | IN($mergers[]));
 def ours: if $side == "me" then .author.login == $me else team end;
@@ -111,6 +116,31 @@ def ours: if $side == "me" then .author.login == $me else team end;
 read_threads() { # side, search words
   local given="\"$me\" as \$me | $mergers as \$mergers | \"$1\" as \$side | $days as \$days | $new as \$new | $hide as \$hide | $json as \$json |"
   gh api graphql --paginate -f query="$QUERY" -f q="$2 is:open archived:false sort:updated-desc" --jq "$given $FILTER" | sort -t "$(printf '\t')" -k1,1nr
+}
+
+# The same count as https://supacrm.ai/github-issues-unanswered, on one repo: of the issues outsiders opened 6 to 8 weeks
+# ago, how many got no reply from the project within 6 weeks. "Us" is as above, without the account that asks.
+# shellcheck disable=SC2016
+COMPARE=$BOT'
+def team: (.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR")) or (.author.login | IN($mergers[]));
+.data.search.nodes[] | select(.createdAt and (bot | not) and (team | not)) | . as $i
+| if any(.comments.nodes[]; .author.login != $i.author.login and (bot | not) and team
+    and (.createdAt | fromdateiso8601) - ($i.createdAt | fromdateiso8601) <= 42 * 86400) then "replied" else "silent" end'
+
+compare() {
+  local span lines
+  span=$(jq -rn '[56, 43 | now - . * 86400 | strftime("%Y-%m-%d")] | join("..")')
+  # shellcheck disable=SC2016
+  lines=$(gh api graphql --paginate -f query='query($q: String!, $endCursor: String) {
+    search(query: $q, type: ISSUE, first: 50, after: $endCursor) {
+      pageInfo { hasNextPage endCursor }
+      nodes { ... on Issue { createdAt authorAssociation author { login __typename }
+        comments(first: 60) { nodes { createdAt authorAssociation author { login __typename } } } } } } }' \
+    -f q="repo:$repo is:issue created:$span" --jq "$mergers as \$mergers | $COMPARE")
+  [ -n "$lines" ] || return 0
+  printf '\nIssues opened here by outsiders 6 to 8 weeks ago: %s of %s got no reply from the project within 6 weeks.\n' \
+    "$(awk '$0 == "silent" { n++ } END { print n + 0 }' <<<"$lines")" "$(awk 'END { print NR }' <<<"$lines")"
+  printf 'The same count on 1,809 issues in 450 projects with 100 stars or more: 60 of 100.\n%shttps://supacrm.ai/github-issues-unanswered%s\n' "$dim" "$off"
 }
 
 bold="" dim="" warm="" off=""
@@ -144,6 +174,7 @@ if [ -n "$repo" ] || [ -n "$org" ]; then
   $hide && name="this project"
   lines=$(read_threads team "${repo:+repo:$repo}${org:+org:$org}")
   show "Waiting for an answer from $name" "Nobody waits for an answer from $name." "$lines"
+  if [ -n "$repo" ] && ! $json; then compare; fi
 else
   lines=$(read_threads team "user:$me")
   show "Waiting for you in your repos" "Nobody waits for you in your repos." "$lines"

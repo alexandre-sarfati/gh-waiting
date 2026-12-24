@@ -4,6 +4,8 @@
 
 For maintainers: who asked, got no answer or answered you back, and has been waiting since. Longest wait first.
 
+We read 1,809 issues that outsiders opened in 450 projects with 100 stars or more: six weeks later, 60 of 100 had no reply from the project (1,080 of 1,809). After a week without one, only 10 of 100 got one in time (121 of 1,201). [The numbers and how we counted](https://supacrm.ai/github-issues-unanswered).
+
 ```bash
 gh extension install alexandre-sarfati/gh-waiting
 gh waiting                   # your repos
@@ -24,13 +26,24 @@ No account, no key, no config: it uses the [GitHub CLI](https://cli.github.com) 
 |---|---|
 | `gh waiting` | your repos, then the threads elsewhere where somebody answered you |
 | `gh waiting --new` | only people with nothing merged in the project yet |
-| `gh waiting -R owner/repo` | any repo you can read, for a project you want to help |
+| `gh waiting -R owner/repo` | any repo you can read, for a project you want to help, with [how it compares](#how-your-repo-compares) |
 | `gh waiting -o org` | every repo of an organisation |
 | `gh waiting --days 7` | only those who wait 7 days or more |
 | `gh waiting --hide-names` | no login, repo or title: safe to screenshot |
 | `gh waiting --json` | one JSON object a line, for a script or your AI assistant |
 
 A `--json` line has `who`, `repo`, `url`, `kind` (`issue` or `pull request`), `days` and `since` (when the wait began), `number`, `title`, `side` (`team`: your repos, or the `-R` or `-o` you asked for; `me`: elsewhere), `new` (nothing merged there yet) and `answered` (somebody on your side spoke before). `--limit` applies here too, 20 a list: what is left out is said on stderr.
+
+## How your repo compares
+
+With `-R`, two more lines end the list, from your repo's real issues:
+
+```
+Issues opened here by outsiders 6 to 8 weeks ago: 2 of 3 got no reply from the project within 6 weeks.
+The same count on 1,809 issues in 450 projects with 100 stars or more: 60 of 100.
+```
+
+(The numbers above are an example.) The first counts every such issue of your repo, closed ones too, with the rules below for who is outside; the account you are signed in to counts only by its title there, like anybody else. A repo with no such issue gets no line. A few issues say little.
 
 ## Who counts as waiting
 
@@ -78,7 +91,7 @@ The calls for this page were made over HTTP, not by an assistant; yours words it
 
 ## Why
 
-In 100 very popular projects, 46% of the issues strangers opened in November 2026 had no word from any person three to eight weeks later. After a silent week, 13% got an answer from the project: [how we counted](study/README.md).
+An earlier count of ours, on the 100 most starred projects only, is in [study/](study/README.md).
 
 A dashboard shows tickets. This shows people: who took the time to write, and got nothing back.
 

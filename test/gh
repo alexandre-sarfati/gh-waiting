@@ -2,11 +2,14 @@
 # A `gh` that answers from a file: no network, no account.
 here=$(cd "$(dirname "$0")" && pwd)
 if [ "$2" = user ]; then echo me; exit 0; fi
-query=""
+query="" q=""
 while [ $# -gt 0 ]; do
-  case "$1" in --jq) jqf=$2 ;; query=*) query=$1 ;; esac
+  case "$1" in --jq) jqf=$2 ;; query=*) query=$1 ;; q=*) q=$1 ;; esac
   shift
 done
+case "$q $query" in
+  *is:issue\ created:*) jq -r "$jqf" "$COMPARE"; exit ;;
+esac
 case "$query" in
   *mergedBy*) jq -r "$jqf" "$here/mergers.json" ;;
   *) jq -r "$jqf" "${FIXTURE:-$here/fixture.json}" ;;
